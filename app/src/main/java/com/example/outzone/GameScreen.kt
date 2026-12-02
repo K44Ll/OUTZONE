@@ -105,7 +105,6 @@ fun GameScreen(session: GameSession, transport: BluetoothTransport, isHost: Bool
             }
             GameBottomBar(state, session)
         }
-        if (state.debugOpen) DebugPanel(session, Modifier.fillMaxSize().padding(12.dp))
     }
 }
 
@@ -217,7 +216,7 @@ private fun GameBottomBar(state: GameState, session: GameSession) {
 }
 
 @Composable
-private fun DebugPanel(session: GameSession, modifier: Modifier) {
+fun DebugPanel(session: GameSession, modifier: Modifier) {
     val state by session.state
     var selectedId by remember { mutableStateOf(state.players.firstOrNull()?.id ?: 1) }
     Column(modifier.background(Ink.copy(alpha = .97f), RoundedCornerShape(16.dp)).border(1.dp, Orange, RoundedCornerShape(16.dp)).padding(16.dp)) {

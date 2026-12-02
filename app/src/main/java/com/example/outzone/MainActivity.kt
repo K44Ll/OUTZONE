@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
     private val gameSession by lazy { GameSession(this) }
     private val transport = BluetoothTransport()
     private var pendingInvitation by mutableStateOf<PendingInvitation?>(null)
-    private val shakeDetector = ShakeDetector { if (BuildConfig.DEBUG && screen == Screen.GAME) gameSession.toggleDebug() }
+    private val shakeDetector = ShakeDetector { if (BuildConfig.DEBUG) gameSession.toggleDebug() }
     private val sensorManager by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
 
     private val permissionLauncher = registerForActivityResult(
@@ -153,12 +153,28 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun AppContent() {
+        val gameState by gameSession.state
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             when (screen) {
                 Screen.HOME -> HomeScreen({ startFlow(Screen.HOST) }, { startFlow(Screen.JOIN) })
                 Screen.HOST -> HostScreen(onBack = { screen = Screen.HOME }, onInvite = { device, maxPlayers, zoneMeters -> transport.invite(device, "OUTZONE", maxPlayers, zoneMeters) }, onStartGame = { maxPlayers, zoneMeters, hideSeconds -> gameSession.configure(maxPlayers, hideSeconds, zoneMeters); screen = Screen.GAME })
                 Screen.JOIN -> JoinScreen(pendingInvitation, onAccept = { transport.acceptInvite("Jogador"); pendingInvitation = null; screen = Screen.GAME }, onBack = { transport.stop(); screen = Screen.HOME })
                 Screen.GAME -> GameScreen(gameSession, transport, screen == Screen.GAME && requestedFlow == Screen.HOST, onBack = { transport.stop(); screen = Screen.HOME })
+            }
+            if (BuildConfig.DEBUG) {
+                Text(
+                    "DEBUG",
+                    color = Orange,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .background(Ink.copy(alpha = .92f), RoundedCornerShape(8.dp))
+                        .border(1.dp, Orange, RoundedCornerShape(8.dp))
+                        .clickable { gameSession.toggleDebug() }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+                if (gameState.debugOpen) DebugPanel(gameSession, Modifier.fillMaxSize().padding(12.dp))
             }
         }
     }
