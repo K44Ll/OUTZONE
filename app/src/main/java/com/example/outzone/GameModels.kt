@@ -39,5 +39,6 @@ data class GameState(
     val running: Boolean = true,
     val maxPlayers: Int = 6,
     val hideSeconds: Int = 60,
+    val zoneMeters: Int = 250,
     val eventLog: List<String> = listOf("Partida criada pelo host")
 )

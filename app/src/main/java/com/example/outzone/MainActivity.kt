@@ -32,6 +32,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -141,11 +144,13 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun AppContent() {
-        when (screen) {
-            Screen.HOME -> HomeScreen({ startFlow(Screen.HOST) }, { startFlow(Screen.JOIN) })
-            Screen.HOST -> HostScreen(onBack = { screen = Screen.HOME }, onStartGame = { maxPlayers, hideSeconds -> gameSession.configure(maxPlayers, hideSeconds); screen = Screen.GAME })
-            Screen.JOIN -> JoinScreen { screen = Screen.HOME }
-            Screen.GAME -> GameScreen(gameSession) { screen = Screen.HOME }
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            when (screen) {
+                Screen.HOME -> HomeScreen({ startFlow(Screen.HOST) }, { startFlow(Screen.JOIN) })
+                Screen.HOST -> HostScreen(onBack = { screen = Screen.HOME }, onStartGame = { maxPlayers, zoneMeters, hideSeconds -> gameSession.configure(maxPlayers, hideSeconds, zoneMeters); screen = Screen.GAME })
+                Screen.JOIN -> JoinScreen { screen = Screen.HOME }
+                Screen.GAME -> GameScreen(gameSession) { screen = Screen.HOME }
+            }
         }
     }
 }
@@ -196,7 +201,7 @@ private fun HomeScreen(onHost: () -> Unit, onJoin: () -> Unit) {
 }
 
 @Composable
-private fun HostScreen(onBack: () -> Unit, onStartGame: (Int, Int) -> Unit) {
+private fun HostScreen(onBack: () -> Unit, onStartGame: (Int, Int, Int) -> Unit) {
     var maxPlayers by remember { mutableStateOf(6) }
     var zoneSize by remember { mutableStateOf(250) }
     var started by remember { mutableStateOf(false) }
@@ -217,7 +222,7 @@ private fun HostScreen(onBack: () -> Unit, onStartGame: (Int, Int) -> Unit) {
 }
 
 @Composable
-private fun HostLobby(maxPlayers: Int, zoneSize: Int, context: Context, onStartGame: (Int, Int) -> Unit) {
+private fun HostLobby(maxPlayers: Int, zoneSize: Int, context: Context, onStartGame: (Int, Int, Int) -> Unit) {
     val devices = remember { mutableStateListOf<BluetoothDevice>() }
     val invitedAddresses = remember { mutableStateListOf<String>() }
     val adapter = remember { (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter }
@@ -260,12 +265,12 @@ private fun HostLobby(maxPlayers: Int, zoneSize: Int, context: Context, onStartG
         }
         Spacer(Modifier.height(14.dp))
         val canStart = invitedAddresses.isNotEmpty()
-        Button(onClick = { onStartGame(maxPlayers, hideSeconds) }, enabled = canStart, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Orange, disabledContainerColor = Slate, disabledContentColor = Steel)) {
+        Button(onClick = { onStartGame(maxPlayers, zoneSize, hideSeconds) }, enabled = canStart, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Orange, disabledContainerColor = Slate, disabledContentColor = Steel)) {
             Text("INICIAR PARTIDA", fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
         }
         if (BuildConfig.DEBUG) {
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { onStartGame(maxPlayers, hideSeconds) }, modifier = Modifier.fillMaxWidth().height(44.dp), border = BorderStroke(1.dp, Orange)) {
+            OutlinedButton(onClick = { onStartGame(maxPlayers, zoneSize, hideSeconds) }, modifier = Modifier.fillMaxWidth().height(44.dp), border = BorderStroke(1.dp, Orange)) {
                 Text("SIMULAR COM MOCK PLAYERS", color = Orange, fontSize = 11.sp)
             }
         }

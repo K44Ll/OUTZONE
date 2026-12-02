@@ -2,13 +2,17 @@ package com.example.outzone
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import android.location.Location
+import kotlin.math.cos
 import kotlin.math.sqrt
 
 class GameSession {
     val state: MutableState<GameState> = mutableStateOf(GameState())
+    private var originLatitude: Double? = null
+    private var originLongitude: Double? = null
 
-    fun configure(maxPlayers: Int, hideSeconds: Int) {
-        state.value = state.value.copy(maxPlayers = maxPlayers, hideSeconds = hideSeconds, secondsLeft = hideSeconds)
+    fun configure(maxPlayers: Int, hideSeconds: Int, zoneMeters: Int) {
+        state.value = state.value.copy(maxPlayers = maxPlayers, hideSeconds = hideSeconds, zoneMeters = zoneMeters, secondsLeft = hideSeconds)
     }
 
     fun tick() {
@@ -53,6 +57,19 @@ class GameSession {
 
     fun movePlayer(id: Int, x: Float, y: Float) {
         state.value = state.value.copy(players = state.value.players.map { if (it.id == id) it.copy(x = x.coerceIn(.05f, .95f), y = y.coerceIn(.05f, .95f)) else it }).refreshMarks()
+    }
+
+    fun updateLocalLocation(location: Location) {
+        if (originLatitude == null || originLongitude == null) {
+            originLatitude = location.latitude
+            originLongitude = location.longitude
+        }
+        val latitudeScale = 111_320.0
+        val longitudeScale = latitudeScale * cos(Math.toRadians(location.latitude))
+        val halfMap = state.value.zoneMeters.toDouble().coerceAtLeast(50.0)
+        val x = .5 + ((location.longitude - originLongitude!!) * longitudeScale) / (halfMap * 2.0)
+        val y = .5 - ((location.latitude - originLatitude!!) * latitudeScale) / (halfMap * 2.0)
+        movePlayer(1, x.toFloat(), y.toFloat())
     }
 
     fun setHost(id: Int) {

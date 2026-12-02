@@ -1,5 +1,12 @@
 package com.example.outzone
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.location.LocationListener
+import android.location.LocationManager
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +49,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
@@ -53,6 +62,8 @@ private val MapDark = Color(0xFF10151B)
 fun GameScreen(session: GameSession, onBack: () -> Unit) {
     val state by session.state
     var radarAngle by remember { mutableStateOf(0f) }
+    val context = LocalContext.current
+    val animatedSafeRadius by animateFloatAsState(targetValue = state.safeRadius, animationSpec = tween(durationMillis = 12000), label = "jammer-safe-zone")
     LaunchedEffect(state.running) {
         while (state.running) {
             delay(1000)
@@ -65,12 +76,25 @@ fun GameScreen(session: GameSession, onBack: () -> Unit) {
             radarAngle = (radarAngle + 2.2f) % 360f
         }
     }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val manager = context.getSystemService(android.content.Context.LOCATION_SERVICE) as LocationManager
+        val listener = LocationListener { location -> session.updateLocalLocation(location) }
+        val hasLocation = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (hasLocation) {
+            try {
+                manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, listener)
+                manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 1f, listener)
+            } catch (_: SecurityException) { }
+        }
+        onDispose { manager.removeUpdates(listener) }
+    }
 
     Box(Modifier.fillMaxSize().background(Ink)) {
         Column(Modifier.fillMaxSize()) {
             GameHeader(state, onBack) { if (BuildConfig.DEBUG) session.toggleDebug() }
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
-                GameMap(state, session, radarAngle)
+                GameMap(state, session, radarAngle, animatedSafeRadius)
             }
             GameBottomBar(state, session)
         }
@@ -99,11 +123,11 @@ private fun GameHeader(state: GameState, onBack: () -> Unit, onDebug: () -> Unit
 }
 
 @Composable
-private fun GameMap(state: GameState, session: GameSession, radarAngle: Float) {
+private fun GameMap(state: GameState, session: GameSession, radarAngle: Float, animatedSafeRadius: Float) {
     Box(Modifier.fillMaxSize().background(MapDark, RoundedCornerShape(16.dp)).border(1.dp, Slate, RoundedCornerShape(16.dp))) {
         Canvas(Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val radius = state.safeRadius * minOf(size.width, size.height)
+            val radius = animatedSafeRadius * minOf(size.width, size.height)
             val nextRadius = state.nextRadius * minOf(size.width, size.height)
             val radarRadius = minOf(size.width, size.height) * .48f
             for (i in 1..8) {
@@ -129,12 +153,15 @@ private fun GameMap(state: GameState, session: GameSession, radarAngle: Float) {
             }
             drawCircle(Snow, 5f, center)
             state.players.forEach { player ->
-                val position = Offset(player.x * size.width, player.y * size.height)
-                if (player.isMarked) drawCircle(Red.copy(alpha = .24f), 19f, position)
-                drawCircle(if (player.isCaught) Steel else if (player.isSeeker) Red else Orange, 10f, position)
-                drawCircle(Snow, 4f, position)
-                if (player.isHost) drawCircle(Snow, 15f, position, style = Stroke(width = 2f))
-                if (player.isCaught) drawCircle(Red, 15f, position, style = Stroke(width = 2f))
+                val visible = player.id == 1 || player.isSeeker || player.isCaught || player.isMarked
+                if (visible) {
+                    val position = Offset(player.x * size.width, player.y * size.height)
+                    if (player.isMarked) drawCircle(Red.copy(alpha = .24f), 19f, position)
+                    drawCircle(if (player.isCaught) Steel else if (player.isSeeker) Red else Orange, 10f, position)
+                    drawCircle(Snow, 4f, position)
+                    if (player.isHost) drawCircle(Snow, 15f, position, style = Stroke(width = 2f))
+                    if (player.isCaught) drawCircle(Red, 15f, position, style = Stroke(width = 2f))
+                }
             }
         }
         Row(Modifier.align(Alignment.TopStart).padding(14.dp).background(Ink.copy(alpha = .78f), RoundedCornerShape(7.dp)).padding(horizontal = 9.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
