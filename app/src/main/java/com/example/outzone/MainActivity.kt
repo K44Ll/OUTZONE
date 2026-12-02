@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -56,19 +58,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 
-private val Ink = Color(0xFF0B0D10)
-private val SurfaceDark = Color(0xFF171B22)
-private val Slate = Color(0xFF343C48)
-private val Orange = Color(0xFFFF6B35)
-private val Red = Color(0xFFEF4444)
-private val Snow = Color(0xFFF1F5F9)
-private val Steel = Color(0xFF929BA8)
+val Ink = Color(0xFF0B0D10)
+val SurfaceDark = Color(0xFF171B22)
+val Slate = Color(0xFF343C48)
+val Orange = Color(0xFFFF6B35)
+val Red = Color(0xFFEF4444)
+val Snow = Color(0xFFF1F5F9)
+val Steel = Color(0xFF929BA8)
 
-private enum class Screen { HOME, HOST, JOIN }
+private enum class Screen { HOME, HOST, JOIN, GAME }
 
 class MainActivity : ComponentActivity() {
     private var screen by mutableStateOf(Screen.HOME)
     private var requestedFlow by mutableStateOf<Screen?>(null)
+    private val gameSession = GameSession()
+    private val shakeDetector = ShakeDetector { if (BuildConfig.DEBUG && screen == Screen.GAME) gameSession.toggleDebug() }
+    private val sensorManager by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -87,6 +92,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { OutzoneTheme { AppContent() } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensorManager.registerListener(shakeDetector, it, SensorManager.SENSOR_DELAY_GAME) }
+    }
+
+    override fun onPause() {
+        sensorManager.unregisterListener(shakeDetector)
+        super.onPause()
     }
 
     private fun startFlow(target: Screen) {
@@ -128,8 +143,9 @@ class MainActivity : ComponentActivity() {
     private fun AppContent() {
         when (screen) {
             Screen.HOME -> HomeScreen({ startFlow(Screen.HOST) }, { startFlow(Screen.JOIN) })
-            Screen.HOST -> HostScreen { screen = Screen.HOME }
+            Screen.HOST -> HostScreen(onBack = { screen = Screen.HOME }, onStartGame = { maxPlayers, hideSeconds -> gameSession.configure(maxPlayers, hideSeconds); screen = Screen.GAME })
             Screen.JOIN -> JoinScreen { screen = Screen.HOME }
+            Screen.GAME -> GameScreen(gameSession) { screen = Screen.HOME }
         }
     }
 }
@@ -180,7 +196,7 @@ private fun HomeScreen(onHost: () -> Unit, onJoin: () -> Unit) {
 }
 
 @Composable
-private fun HostScreen(onBack: () -> Unit) {
+private fun HostScreen(onBack: () -> Unit, onStartGame: (Int, Int) -> Unit) {
     var maxPlayers by remember { mutableStateOf(6) }
     var zoneSize by remember { mutableStateOf(250) }
     var started by remember { mutableStateOf(false) }
@@ -196,15 +212,18 @@ private fun HostScreen(onBack: () -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
             Text("O host controla as configurações da partida.", color = Steel, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        } else HostLobby(maxPlayers, zoneSize, context)
+        } else HostLobby(maxPlayers, zoneSize, context, onStartGame)
     }
 }
 
 @Composable
-private fun HostLobby(maxPlayers: Int, zoneSize: Int, context: Context) {
+private fun HostLobby(maxPlayers: Int, zoneSize: Int, context: Context, onStartGame: (Int, Int) -> Unit) {
     val devices = remember { mutableStateListOf<BluetoothDevice>() }
+    val invitedAddresses = remember { mutableStateListOf<String>() }
     val adapter = remember { (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter }
     var scanning by remember { mutableStateOf(false) }
+    var hideSeconds by remember { mutableStateOf(60) }
+    var seekerName by remember { mutableStateOf("Escolher no modo debug") }
     DisposableEffect(adapter) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -224,11 +243,34 @@ private fun HostLobby(maxPlayers: Int, zoneSize: Int, context: Context) {
         InfoCard("SALA ABERTA", "$maxPlayers jogadores  •  zona de ${zoneSize} m")
         Spacer(Modifier.height(16.dp)); Text("DISPOSITIVOS POR PERTO", color = Steel, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(10.dp))
         if (devices.isEmpty()) EmptyState(if (scanning) "Procurando jogadores..." else "Toque em procurar para encontrar quem está aguardando convite.")
-        else LazyColumn(Modifier.height(190.dp)) { items(devices, key = { it.address }) { device -> DeviceRow(device) { } } }
+        else LazyColumn(Modifier.height(190.dp)) { items(devices, key = { it.address }) { device -> DeviceRow(device, invitedAddresses.contains(device.address)) { if (!invitedAddresses.contains(device.address)) invitedAddresses.add(device.address) } } }
         Spacer(Modifier.height(12.dp))
         Button(onClick = { devices.clear(); scanning = true; adapter?.cancelDiscovery(); adapter?.startDiscovery() }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Orange)) {
             Text(if (scanning) "PROCURANDO..." else "PROCURAR JOGADORES", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         }
+        Spacer(Modifier.height(12.dp))
+        SettingCard("TEMPO PARA SE ESCONDER", "O cronômetro começa ao iniciar") {
+            Stepper(hideSeconds, 30..300, 30, " s") { hideSeconds = it }
+        }
+        Spacer(Modifier.height(12.dp))
+        SettingCard("PEGADOR", "Escolha antes de começar") {
+            OutlinedButton(onClick = { seekerName = if (seekerName == "Escolher no modo debug") "Jogador 02" else "Escolher no modo debug" }, modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.dp, Slate)) {
+                Text(seekerName, color = if (seekerName == "Escolher no modo debug") Steel else Red)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        val canStart = invitedAddresses.isNotEmpty()
+        Button(onClick = { onStartGame(maxPlayers, hideSeconds) }, enabled = canStart, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Orange, disabledContainerColor = Slate, disabledContentColor = Steel)) {
+            Text("INICIAR PARTIDA", fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+        }
+        if (BuildConfig.DEBUG) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = { onStartGame(maxPlayers, hideSeconds) }, modifier = Modifier.fillMaxWidth().height(44.dp), border = BorderStroke(1.dp, Orange)) {
+                Text("SIMULAR COM MOCK PLAYERS", color = Orange, fontSize = 11.sp)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(if (canStart) "${invitedAddresses.size} jogador(es) convidado(s)." else "Convide pelo menos um jogador antes de iniciar.", color = if (canStart) Orange else Steel, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp)); Text("Deixe o convidado na tela ‘Entrar em partida’ para ficar visível.", color = Steel, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
 }
@@ -282,10 +324,10 @@ private fun EmptyState(text: String) {
 }
 
 @Composable
-private fun DeviceRow(device: BluetoothDevice, onInvite: () -> Unit) {
+private fun DeviceRow(device: BluetoothDevice, invited: Boolean, onInvite: () -> Unit) {
     val name = try { device.name ?: "Dispositivo OUTZONE" } catch (_: SecurityException) { "Dispositivo OUTZONE" }
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).background(Orange, RoundedCornerShape(50))); Spacer(Modifier.width(10.dp)); Text(name, color = Snow, modifier = Modifier.weight(1f), fontSize = 14.sp)
-        OutlinedButton(onClick = onInvite, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), border = BorderStroke(1.dp, Orange)) { Text("CONVIDAR", color = Orange, fontSize = 10.sp) }
+        OutlinedButton(onClick = onInvite, enabled = !invited, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), border = BorderStroke(1.dp, if (invited) Slate else Orange)) { Text(if (invited) "CONVIDADO" else "CONVIDAR", color = if (invited) Steel else Orange, fontSize = 10.sp) }
     }
 }

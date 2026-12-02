@@ -13,13 +13,14 @@ android {
         applicationId = "com.example.outzone"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 4
+        versionName = "1.2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     buildTypes {
