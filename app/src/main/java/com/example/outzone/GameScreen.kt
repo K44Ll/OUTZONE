@@ -59,7 +59,7 @@ import kotlin.math.roundToInt
 private val MapDark = Color(0xFF10151B)
 
 @Composable
-fun GameScreen(session: GameSession, onBack: () -> Unit) {
+fun GameScreen(session: GameSession, transport: BluetoothTransport, isHost: Boolean, localPlayerName: String = if (isHost) "Você" else "Jogador", onBack: () -> Unit) {
     val state by session.state
     var radarAngle by remember { mutableStateOf(0f) }
     val context = LocalContext.current
@@ -70,6 +70,13 @@ fun GameScreen(session: GameSession, onBack: () -> Unit) {
             session.tick()
         }
     }
+    LaunchedEffect(state, isHost) {
+        if (isHost) {
+            transport.broadcast(GameProtocol.encodeState(state))
+        } else {
+            state.players.firstOrNull { it.name == localPlayerName }?.let { transport.sendPosition(localPlayerName, it.x, it.y) }
+        }
+    }
     LaunchedEffect(Unit) {
         while (true) {
             delay(45)
@@ -78,7 +85,7 @@ fun GameScreen(session: GameSession, onBack: () -> Unit) {
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
         val manager = context.getSystemService(android.content.Context.LOCATION_SERVICE) as LocationManager
-        val listener = LocationListener { location -> session.updateLocalLocation(location) }
+        val listener = LocationListener { location -> session.updateLocalLocation(location, localPlayerName) }
         val hasLocation = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (hasLocation) {
@@ -94,7 +101,7 @@ fun GameScreen(session: GameSession, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize()) {
             GameHeader(state, onBack) { if (BuildConfig.DEBUG) session.toggleDebug() }
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
-                GameMap(state, session, radarAngle, animatedSafeRadius)
+                GameMap(state, session, radarAngle, animatedSafeRadius, localPlayerName)
             }
             GameBottomBar(state, session)
         }
@@ -109,10 +116,10 @@ private fun GameHeader(state: GameState, onBack: () -> Unit, onDebug: () -> Unit
         Spacer(Modifier.size(12.dp))
         Column(Modifier.weight(1f)) {
             Text("JAMMER DE GPS", color = Snow, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
-            Text(state.phase.label, color = Orange, fontSize = 10.sp, letterSpacing = .8.sp)
+            Text(if (state.outcome == GameOutcome.RUNNING) state.phase.label else state.winnerMessage, color = if (state.outcome == GameOutcome.RUNNING) Orange else Red, fontSize = 10.sp, letterSpacing = .4.sp)
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(formatTime(state.secondsLeft), color = Snow, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Text(if (state.outcome == GameOutcome.RUNNING) formatTime(state.secondsLeft) else "FIM", color = Snow, fontSize = 21.sp, fontWeight = FontWeight.Bold)
             Text("ETAPA ${state.zoneStep}/3", color = Steel, fontSize = 9.sp)
         }
         if (BuildConfig.DEBUG) {
@@ -123,7 +130,7 @@ private fun GameHeader(state: GameState, onBack: () -> Unit, onDebug: () -> Unit
 }
 
 @Composable
-private fun GameMap(state: GameState, session: GameSession, radarAngle: Float, animatedSafeRadius: Float) {
+private fun GameMap(state: GameState, session: GameSession, radarAngle: Float, animatedSafeRadius: Float, localPlayerName: String = "Você") {
     Box(Modifier.fillMaxSize().background(MapDark, RoundedCornerShape(16.dp)).border(1.dp, Slate, RoundedCornerShape(16.dp))) {
         Canvas(Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
@@ -153,7 +160,7 @@ private fun GameMap(state: GameState, session: GameSession, radarAngle: Float, a
             }
             drawCircle(Snow, 5f, center)
             state.players.forEach { player ->
-                val visible = player.id == 1 || player.isSeeker || player.isCaught || player.isMarked
+                val visible = player.name == localPlayerName || player.isSeeker || player.isCaught || player.isMarked
                 if (visible) {
                     val position = Offset(player.x * size.width, player.y * size.height)
                     if (player.isMarked) drawCircle(Red.copy(alpha = .24f), 19f, position)

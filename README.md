@@ -6,7 +6,7 @@ OUTZONE é um jogo multiplayer local de perseguição e esconderijo baseado em G
 
 ## Status atual
 
-Versão: **BUILD 1.2.1**
+Versão: **BUILD 1.3**
 
 ### Implementado
 
@@ -74,7 +74,7 @@ app/build/outputs/apk/debug/app-debug.apk
 APK da entrega:
 
 ```text
-builds/BUILD 1.2.1.apk
+builds/BUILD 1.3.apk
 ```
 
 ## Instalação via ADB

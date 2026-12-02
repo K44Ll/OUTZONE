@@ -12,6 +12,8 @@ enum class GamePhase(val label: String) {
     FINISHED("PARTIDA FINALIZADA")
 }
 
+enum class GameOutcome { RUNNING, SEEKER_WON, HIDERS_WON, ABORTED }
+
 data class MockPlayer(
     val id: Int,
     val name: String,
@@ -40,5 +42,7 @@ data class GameState(
     val maxPlayers: Int = 6,
     val hideSeconds: Int = 60,
     val zoneMeters: Int = 250,
+    val outcome: GameOutcome = GameOutcome.RUNNING,
+    val winnerMessage: String = "",
     val eventLog: List<String> = listOf("Partida criada pelo host")
 )

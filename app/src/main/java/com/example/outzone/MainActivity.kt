@@ -74,7 +74,9 @@ private enum class Screen { HOME, HOST, JOIN, GAME }
 class MainActivity : ComponentActivity() {
     private var screen by mutableStateOf(Screen.HOME)
     private var requestedFlow by mutableStateOf<Screen?>(null)
-    private val gameSession = GameSession()
+    private val gameSession by lazy { GameSession(this) }
+    private val transport = BluetoothTransport()
+    private var pendingInvitation by mutableStateOf<PendingInvitation?>(null)
     private val shakeDetector = ShakeDetector { if (BuildConfig.DEBUG && screen == Screen.GAME) gameSession.toggleDebug() }
     private val sensorManager by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
 
@@ -94,6 +96,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        transport.onInvite = { invitation -> runOnUiThread { pendingInvitation = invitation } }
+        transport.onAccepted = { name -> runOnUiThread { gameSession.addRemotePlayer(name) } }
+        transport.onState = { message -> runOnUiThread { GameProtocol.decodeState(message)?.let { gameSession.applyRemoteState(it) } } }
+        transport.onPosition = { name, x, y -> runOnUiThread { gameSession.updatePlayerByName(name, x, y) } }
         setContent { OutzoneTheme { AppContent() } }
     }
 
@@ -116,12 +122,15 @@ class MainActivity : ComponentActivity() {
 
     private fun continueFlow() {
         screen = requestedFlow ?: Screen.HOME
+        if (screen == Screen.JOIN) transport.startJoinListener(bluetoothAdapter())
         if (screen == Screen.JOIN && bluetoothEnabled()) {
             discoverableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
                 putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
             })
         }
     }
+
+    private fun bluetoothAdapter(): BluetoothAdapter? = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
 
     private fun requiredPermissions(): Array<String> {
         val permissions = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -147,9 +156,9 @@ class MainActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             when (screen) {
                 Screen.HOME -> HomeScreen({ startFlow(Screen.HOST) }, { startFlow(Screen.JOIN) })
-                Screen.HOST -> HostScreen(onBack = { screen = Screen.HOME }, onStartGame = { maxPlayers, zoneMeters, hideSeconds -> gameSession.configure(maxPlayers, hideSeconds, zoneMeters); screen = Screen.GAME })
-                Screen.JOIN -> JoinScreen { screen = Screen.HOME }
-                Screen.GAME -> GameScreen(gameSession) { screen = Screen.HOME }
+                Screen.HOST -> HostScreen(onBack = { screen = Screen.HOME }, onInvite = { device, maxPlayers, zoneMeters -> transport.invite(device, "OUTZONE", maxPlayers, zoneMeters) }, onStartGame = { maxPlayers, zoneMeters, hideSeconds -> gameSession.configure(maxPlayers, hideSeconds, zoneMeters); screen = Screen.GAME })
+                Screen.JOIN -> JoinScreen(pendingInvitation, onAccept = { transport.acceptInvite("Jogador"); pendingInvitation = null; screen = Screen.GAME }, onBack = { transport.stop(); screen = Screen.HOME })
+                Screen.GAME -> GameScreen(gameSession, transport, screen == Screen.GAME && requestedFlow == Screen.HOST, onBack = { transport.stop(); screen = Screen.HOME })
             }
         }
     }
@@ -201,7 +210,7 @@ private fun HomeScreen(onHost: () -> Unit, onJoin: () -> Unit) {
 }
 
 @Composable
-private fun HostScreen(onBack: () -> Unit, onStartGame: (Int, Int, Int) -> Unit) {
+private fun HostScreen(onBack: () -> Unit, onInvite: (BluetoothDevice, Int, Int) -> Unit, onStartGame: (Int, Int, Int) -> Unit) {
     var maxPlayers by remember { mutableStateOf(6) }
     var zoneSize by remember { mutableStateOf(250) }
     var started by remember { mutableStateOf(false) }
@@ -217,12 +226,12 @@ private fun HostScreen(onBack: () -> Unit, onStartGame: (Int, Int, Int) -> Unit)
             }
             Spacer(Modifier.height(10.dp))
             Text("O host controla as configurações da partida.", color = Steel, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        } else HostLobby(maxPlayers, zoneSize, context, onStartGame)
+        } else HostLobby(maxPlayers, zoneSize, context, onInvite, onStartGame)
     }
 }
 
 @Composable
-private fun HostLobby(maxPlayers: Int, zoneSize: Int, context: Context, onStartGame: (Int, Int, Int) -> Unit) {
+private fun HostLobby(maxPlayers: Int, zoneSize: Int, context: Context, onInvite: (BluetoothDevice, Int, Int) -> Unit, onStartGame: (Int, Int, Int) -> Unit) {
     val devices = remember { mutableStateListOf<BluetoothDevice>() }
     val invitedAddresses = remember { mutableStateListOf<String>() }
     val adapter = remember { (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter }
@@ -248,7 +257,7 @@ private fun HostLobby(maxPlayers: Int, zoneSize: Int, context: Context, onStartG
         InfoCard("SALA ABERTA", "$maxPlayers jogadores  •  zona de ${zoneSize} m")
         Spacer(Modifier.height(16.dp)); Text("DISPOSITIVOS POR PERTO", color = Steel, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(10.dp))
         if (devices.isEmpty()) EmptyState(if (scanning) "Procurando jogadores..." else "Toque em procurar para encontrar quem está aguardando convite.")
-        else LazyColumn(Modifier.height(190.dp)) { items(devices, key = { it.address }) { device -> DeviceRow(device, invitedAddresses.contains(device.address)) { if (!invitedAddresses.contains(device.address)) invitedAddresses.add(device.address) } } }
+        else LazyColumn(Modifier.height(190.dp)) { items(devices, key = { it.address }) { device -> DeviceRow(device, invitedAddresses.contains(device.address)) { if (!invitedAddresses.contains(device.address)) { invitedAddresses.add(device.address); onInvite(device, maxPlayers, zoneSize) } } } }
         Spacer(Modifier.height(12.dp))
         Button(onClick = { devices.clear(); scanning = true; adapter?.cancelDiscovery(); adapter?.startDiscovery() }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Orange)) {
             Text(if (scanning) "PROCURANDO..." else "PROCURAR JOGADORES", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
@@ -281,9 +290,17 @@ private fun HostLobby(maxPlayers: Int, zoneSize: Int, context: Context, onStartG
 }
 
 @Composable
-private fun JoinScreen(onBack: () -> Unit) {
+private fun JoinScreen(invitation: PendingInvitation?, onAccept: () -> Unit, onBack: () -> Unit) {
     ScreenScaffold("ENTRAR EM PARTIDA", "Fique visível para o host e aguarde um convite.", onBack) {
-        InfoCard("AGUARDANDO CONVITE", "Seu dispositivo está visível por até 5 minutos")
+        if (invitation != null) {
+            InfoCard("CONVITE RECEBIDO", "Sala ${invitation.roomId} • zona de ${invitation.zoneMeters} m")
+            Spacer(Modifier.height(14.dp))
+            Button(onClick = onAccept, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Orange)) {
+                Text("ACEITAR CONVITE", fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+            }
+        } else {
+            InfoCard("AGUARDANDO CONVITE", "Seu dispositivo está visível por até 5 minutos")
+        }
         Spacer(Modifier.height(16.dp)); EmptyState("Você aparecerá na busca do host quando ele procurar jogadores.")
         Spacer(Modifier.height(18.dp)); Text("Mantenha o Bluetooth ligado e permaneça nesta tela.", color = Steel, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
