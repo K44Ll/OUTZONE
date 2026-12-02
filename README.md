@@ -2,76 +2,220 @@
 
 > **STAY IN. STAY HIDDEN.**
 
-OUTZONE é um jogo multiplayer local de perseguição e esconderijo baseado em GPS. Ruas, praças e espaços abertos viram o campo de jogo, enquanto um celular coordena a partida por Bluetooth.
+OUTZONE é um jogo Android de perseguição e esconderijo multiplayer local. A partida transforma uma área do mundo real em um campo de jogo usando GPS, Bluetooth e um celular host para coordenar os participantes.
 
-## Status atual
+Este documento serve para dois públicos:
 
-Versão: **BUILD 1.3**
+- **Jogadores:** instalação, permissões e como participar de uma partida.
+- **Contribuidores:** arquitetura, fluxo técnico, debug, build e próximos pontos de desenvolvimento.
 
-### Implementado
+## Estado do projeto
 
-- Tela inicial e salas de host/jogador em Jetpack Compose.
-- Permissões de localização, Bluetooth, descoberta, conexão e anúncio.
-- Configuração de jogadores, tamanho da zona e tempo para se esconder.
-- Partida normal bloqueada sem jogador convidado.
-- Simulação com mock players apenas em build `DEBUG`.
-- Tela principal mobile-first com mapa em estilo radar.
-- Safe zone atual e próxima zona exibidas no mapa.
-- Fases do Jammer de GPS: esconder, zona estacionária, avisos e três fechamentos.
-- Temporizador e avanço funcional entre as fases.
-- Jogadores mockados com posições, host, pegador e marcação fora da zona.
-- Lista de jogadores sobre o radar com status em tempo real.
-- Botão `TAG` para confirmar que um jogador foi pego.
-- Menu de debug pelo botão `DEBUG` ou ao chacoalhar o aparelho.
-- Debug com jogadores mockados, host, pegador, timer, fases, marcações e log interno.
-- Debug isolado de builds de produção por `BuildConfig.DEBUG`.
-- Ícone adaptativo com identidade visual de radar OUTZONE.
+Versão atual: **BUILD 1.3**
 
-O estado da partida e a simulação estão funcionais localmente. A sincronização real entre celulares, convites via canal Bluetooth e GPS compartilhado ainda são etapas futuras.
+O projeto está em desenvolvimento ativo. A versão atual já possui o fluxo principal local, comunicação Bluetooth RFCOMM, sincronização de estado, GPS, safe zone, captura e persistência local. Ainda é necessário testar a comunicação em diferentes modelos de celulares e melhorar o mapa geográfico real.
 
-## Conceito
+## Como o jogo funciona
 
-O host cria uma sala, define as configurações e coordena o estado da partida. Os jogadores entram, aguardam convite e participam usando localização e comunicação local.
+Uma partida possui dois tipos de participante:
 
-O sistema de safe zone se chama **Jammer de GPS**. Jogadores que permanecem fora da zona atual são marcados em tempo real; o botão `TAG` registra a captura de um jogador.
+- **Host:** cria a sala, define as configurações, escolhe o pegador e coordena o estado da partida.
+- **Jogadores escondidos:** entram na sala, compartilham sua posição e tentam permanecer ativos até o fim do Jammer de GPS.
+- **Pegador:** é escolhido pelo host e pode capturar os jogadores escondidos usando a ação `TAG`.
 
-## Tecnologias
+### Regras atuais
 
-- Kotlin
-- Jetpack Compose
-- Material 3
-- Android SDK
-- Bluetooth clássico para descoberta local
-- Sensor acelerômetro para o gesto de debug
-- GPS preparado para integração com a partida
+1. A partida possui um pegador e um ou mais jogadores escondidos.
+2. O host define o número máximo de jogadores, o tamanho da zona e o tempo inicial para se esconder.
+3. O jogo começa na fase de esconderijo.
+4. A safe zone é controlada pelo **Jammer de GPS**.
+5. Jogadores fora da safe zone são marcados enquanto permanecerem fora dela.
+6. Um jogador capturado não pode ser capturado novamente.
+7. O pegador vence quando todos os jogadores escondidos são capturados.
+8. Os escondidos vencem quando o terceiro olho termina e ainda existe pelo menos um sobrevivente.
+9. O resultado da partida é sincronizado pelo host e persistido localmente.
 
-## Identidade visual
+### Fases do Jammer de GPS
 
-| Cor | Hexadecimal |
+| Fase | Comportamento |
 | --- | --- |
-| Fundo | `#0B0D10` |
-| Superfície | `#171B22` |
-| Slate | `#343C48` |
-| Laranja | `#FF6B35` |
-| Vermelho | `#EF4444` |
-| Texto claro | `#F1F5F9` |
-| Texto secundário | `#929BA8` |
+| Tempo para se esconder | A zona permanece estática e os jogadores procuram esconderijos. |
+| Zona estacionária | A zona continua parada por dois minutos. |
+| Aviso do olho | A próxima zona é exibida antecipadamente no radar. |
+| Fechamento | A zona atual diminui suavemente até o próximo raio. |
+| Terceiro olho concluído | O jogo verifica os sobreviventes e define o vencedor. |
 
-## Como executar
+## Fluxo para jogadores
 
-Abra o projeto no Android Studio e execute a configuração `app` em um dispositivo Android ou emulador.
+### Entrar em uma partida
+
+1. Instale o APK em todos os celulares.
+2. Abra o OUTZONE.
+3. Toque em **Entrar em partida**.
+4. Conceda as permissões solicitadas.
+5. Aceite a solicitação do sistema para deixar o Bluetooth detectável.
+6. Permaneça nessa tela aguardando o convite do host.
+7. Quando o convite aparecer, toque em **Aceitar convite**.
+
+### Criar uma partida
+
+1. Toque em **Criar partida**.
+2. Escolha o limite de jogadores.
+3. Escolha o tamanho da zona em metros.
+4. Abra a sala.
+5. Toque em **Procurar jogadores**.
+6. Convide os dispositivos encontrados.
+7. Defina o tempo para se esconder e o pegador.
+8. Inicie a partida depois de convidar pelo menos um jogador.
+
+O jogador precisa permanecer com Bluetooth e localização ativos durante a partida.
+
+## Comunicação local
+
+O projeto usa Bluetooth clássico com RFCOMM e um UUID fixo de serviço:
+
+```text
+7e1b0f68-4cc2-4d7c-9a77-6a28b8a4d901
+```
+
+O fluxo atual é:
+
+1. O jogador abre um servidor RFCOMM no modo “Entrar em partida”.
+2. O host encontra o dispositivo usando descoberta Bluetooth.
+3. O host abre uma conexão RFCOMM e envia uma mensagem `INVITE`.
+4. O jogador aceita e responde com `ACCEPT`.
+5. O host adiciona o jogador à partida.
+6. O host transmite mensagens `STATE` com a partida autoritativa.
+7. O cliente envia mensagens `POS` com sua posição local.
+
+O host é a fonte de verdade para fases, timers, safe zone, captura e resultado.
+
+## Protocolo atual
+
+As mensagens são linhas de texto UTF-8 separadas por quebra de linha.
+
+### Convite
+
+```text
+INVITE|roomId|maxPlayers|zoneMeters
+```
+
+### Aceitação
+
+```text
+ACCEPT|nomeBase64
+```
+
+### Posição
+
+```text
+POS|nomeBase64|x|y
+```
+
+As coordenadas `x` e `y` são normalizadas entre `0.0` e `1.0` no radar local.
+
+### Estado
+
+O estado inclui fase, timer, raios da safe zone, etapa atual, configuração, resultado e jogadores. A implementação de serialização está em `GameProtocol.kt`.
+
+## GPS e mapa
+
+O primeiro ponto GPS recebido pela partida vira a origem local do jogador. As atualizações seguintes são convertidas para coordenadas normalizadas usando:
+
+- latitude;
+- longitude;
+- latitude atual para corrigir a escala longitudinal;
+- tamanho da zona configurado pelo host.
+
+A tela atual usa um radar estilizado para visualizar a partida. A integração com tiles de ruas e mapa geográfico ainda pode ser adicionada usando uma solução como Google Maps ou OpenStreetMap.
+
+## Modo de debug
+
+O modo de debug existe apenas em builds `DEBUG` e não deve aparecer em uma build de produção.
+
+### Como abrir
+
+- Toque no botão `DEBUG` no topo da GameScreen; ou
+- chacoalhe o aparelho com três movimentos fortes.
+
+O detector possui cooldown para evitar abertura acidental.
+
+### Recursos disponíveis
+
+- Adicionar jogadores mockados.
+- Remover jogadores.
+- Alterar host.
+- Alterar pegador.
+- Avançar fases.
+- Adicionar ou remover segundos do timer.
+- Forçar marcação fora da zona.
+- Visualizar o log interno.
+- Testar captura e resultado.
+
+Para iniciar uma partida sem outros celulares, use `SIMULAR COM MOCK PLAYERS` na sala do host. Essa opção só aparece em debug.
+
+## Arquitetura do projeto
+
+O código principal está em `app/src/main/java/com/example/outzone`:
+
+| Arquivo | Responsabilidade |
+| --- | --- |
+| `MainActivity.kt` | Navegação, permissões, Bluetooth inicial e sensores. |
+| `GameModels.kt` | Modelos de jogadores, fases, resultado e estado da partida. |
+| `GameSession.kt` | Regras da partida, timer, safe zone, captura, GPS e estado local. |
+| `GameScreen.kt` | Radar, lista de jogadores, timer, status e debug. |
+| `BluetoothTransport.kt` | Servidor, cliente e conexões RFCOMM. |
+| `GameProtocol.kt` | Serialização e leitura das mensagens de rede. |
+| `GameStateStore.kt` | Persistência do estado em `SharedPreferences`. |
+| `ShakeDetector.kt` | Detecção do gesto de chacoalhar. |
+
+### Princípios importantes
+
+- A lógica de jogo deve permanecer fora dos composables.
+- O host deve continuar sendo a fonte de verdade da partida.
+- O estado sincronizado deve ser serializável e compatível entre os celulares.
+- Funcionalidades de debug devem continuar protegidas por `BuildConfig.DEBUG`.
+- Mudanças no protocolo devem ser documentadas neste README.
+- Evite colocar regras diretamente em `MainActivity` ou em componentes visuais.
+
+## Requisitos para desenvolvimento
+
+- Android Studio atualizado.
+- JDK 11 ou compatível com a configuração local do Gradle.
+- Android SDK configurado.
+- Dispositivo Android com Bluetooth e GPS para testes reais.
+- Para testar comunicação, use pelo menos dois celulares.
+
+O projeto usa:
+
+- Kotlin;
+- Jetpack Compose;
+- Material 3;
+- Android SDK 37;
+- `minSdk 24`;
+- `targetSdk 37`.
+
+## Build
+
+No Windows:
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
 ```
 
-APK padrão:
+Em sistemas Unix:
+
+```bash
+./gradlew :app:assembleDebug
+```
+
+APK gerada pelo Gradle:
 
 ```text
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-APK da entrega:
+APK da última entrega:
 
 ```text
 builds/BUILD 1.3.apk
@@ -79,38 +223,83 @@ builds/BUILD 1.3.apk
 
 ## Instalação via ADB
 
-Com o aparelho conectado e a depuração USB ativada:
+Ative a depuração USB ou sem fio no aparelho e confira a conexão:
 
 ```powershell
 adb devices
-adb install -r "builds/BUILD 1.2.apk"
 ```
 
-Para testar, permita localização e Bluetooth. Em uma build de debug, abra uma partida simulada e use o botão `DEBUG` no topo ou chacoalhe o aparelho.
+Instale a APK:
 
-## Permissões
+```powershell
+adb install -r "builds/BUILD 1.3.apk"
+```
 
-- `ACCESS_FINE_LOCATION`
-- `ACCESS_COARSE_LOCATION`
-- `BLUETOOTH_SCAN`
-- `BLUETOOTH_CONNECT`
-- `BLUETOOTH_ADVERTISE`
+Abra o aplicativo:
 
-As permissões legadas de Bluetooth também são declaradas para versões antigas do Android.
+```powershell
+adb shell am start -n "com.example.outzone/.MainActivity"
+```
 
-## Organização do código
+Se o dispositivo não aparecer, verifique o cabo, a autorização da depuração USB, a mesma rede Wi-Fi na depuração sem fio e o comando `adb kill-server` seguido de `adb start-server`.
 
-- `MainActivity.kt`: navegação, permissões, salas e sensores.
-- `GameModels.kt`: fases, jogadores e estado da partida.
-- `GameSession.kt`: regras locais, timers, safe zone, mock players e eventos.
-- `GameScreen.kt`: radar, lista de jogadores, status e painel de debug.
-- `ShakeDetector.kt`: detecção do gesto de chacoalhar.
+## Permissões Android
 
-## Próximos passos
+O app declara e solicita conforme a versão do Android:
 
-1. Implementar comunicação host-jogador por Bluetooth.
-2. Enviar e aceitar convites de forma real.
-3. Sincronizar estado, timers e fases entre celulares.
-4. Integrar localização GPS real e mapa geográfico.
-5. Definir regras finais de papéis, vitória e captura.
-6. Persistir e sincronizar as zonas seguras.
+- `ACCESS_FINE_LOCATION` — GPS preciso.
+- `ACCESS_COARSE_LOCATION` — localização aproximada.
+- `BLUETOOTH_SCAN` — descoberta de dispositivos modernos.
+- `BLUETOOTH_CONNECT` — conexão e leitura de dispositivos.
+- `BLUETOOTH_ADVERTISE` — deixar o celular disponível para convites.
+- `BLUETOOTH` e `BLUETOOTH_ADMIN` — compatibilidade com versões antigas.
+
+Durante testes externos, jogue apenas em locais apropriados, respeite as regras do espaço e não use o aplicativo para atravessar ruas, entrar em áreas restritas ou se colocar em perigo.
+
+## Como contribuir
+
+### Fluxo recomendado
+
+1. Faça um fork ou crie uma branch a partir de `main`.
+2. Escolha uma tarefa pequena e descreva o comportamento esperado.
+3. Implemente a mudança mantendo a separação entre regra, transporte e UI.
+4. Atualize o README se mudar o fluxo de uso ou o protocolo.
+5. Execute o build de debug.
+6. Teste em emulador ou, quando envolver Bluetooth/GPS, em pelo menos dois celulares.
+7. Revise o diff e abra um pull request com contexto e passos de teste.
+
+### Padrão de commit sugerido
+
+Use mensagens curtas e objetivas:
+
+```text
+feat: sincronizar captura pelo host
+fix: corrigir atualização de posição GPS
+docs: atualizar instruções de contribuição
+test: validar transição do Jammer
+```
+
+### Checklist antes de enviar uma contribuição
+
+- [ ] O projeto compila com `assembleDebug`.
+- [ ] A mudança não expõe debug em produção.
+- [ ] O estado sincronizado foi atualizado se necessário.
+- [ ] O protocolo foi documentado se uma mensagem mudou.
+- [ ] O comportamento offline/local continua funcionando.
+- [ ] Permissões e erros de Bluetooth foram tratados.
+- [ ] A interface respeita `safeDrawing` e telas pequenas.
+- [ ] O README foi atualizado quando necessário.
+
+## Roadmap
+
+- Adicionar mapa geográfico com tiles reais.
+- Melhorar reconexão e tratamento de perda de sinal Bluetooth.
+- Adicionar confirmação de identidade dos jogadores.
+- Persistir salas e partidas finalizadas de forma mais estruturada.
+- Criar testes automatizados para regras, protocolo e safe zone.
+- Adicionar tela de resultado e histórico de partidas.
+- Melhorar acessibilidade, mensagens de erro e estados de permissão.
+
+## Licença
+
+Consulte o arquivo `LICENSE.md` para os termos de uso e contribuição.
