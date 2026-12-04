@@ -11,7 +11,7 @@ Este documento serve para dois públicos:
 
 ## Estado do projeto
 
-Versão atual: **BUILD 1.3**
+Versão atual: **BUILD 1.4**
 
 O projeto está em desenvolvimento ativo. A versão atual já possui o fluxo principal local, comunicação Bluetooth RFCOMM, sincronização de estado, GPS, safe zone, captura e persistência local. Ainda é necessário testar a comunicação em diferentes modelos de celulares e melhorar o mapa geográfico real.
 
@@ -218,8 +218,45 @@ app/build/outputs/apk/debug/app-debug.apk
 APK da última entrega:
 
 ```text
-builds/BUILD 1.3.apk
+builds/BUILD 1.4.apk
 ```
+
+## Relatório da revisão — BUILD 1.4
+
+Foi feita uma revisão do fluxo de partida, estado, Bluetooth, GPS, persistência, permissões e interface.
+
+### Problemas corrigidos
+
+- O estado inicial não cria mais jogadores fictícios em partidas normais; mock players continuam disponíveis somente no debug.
+- O host agora precisa selecionar um pegador válido antes de iniciar uma partida real.
+- A captura normal valida o papel de quem está realizando o `TAG`; apenas o pegador pode capturar.
+- O `TAG` não pode ser aplicado duas vezes no mesmo jogador nem em outro pegador.
+- O resultado da partida é mantido no estado sincronizado e exibido na interface.
+- A gravação do estado foi separada das atualizações frequentes de GPS, evitando gravar no armazenamento a cada movimento.
+- O estado persistido não mantém o painel de debug aberto por acidente.
+- A lista de jogadores tem limite de altura para não cobrir todo o radar em telas pequenas.
+- O mapa ganhou melhor contraste, fundo radial, HUD de sincronização, status do radar e banner de resultado.
+- A tela inicial ganhou composição visual de radar, métricas de modo/link/campo e hierarquia mais clara.
+- As telas de sala ganharam cabeçalho de operação e melhor organização visual.
+- O protocolo Bluetooth passou a transportar também o pegador selecionado e o resultado da partida.
+- A descoberta Bluetooth foi corrigida para receber broadcasts do sistema e também listar dispositivos já pareados.
+- Adicionado modo de partida por Wi-Fi local usando descoberta NSD e conexão TCP.
+- O host Wi-Fi anuncia a sala na rede local; jogadores Wi-Fi descobrem a sala, conectam e aceitam o convite.
+- O transporte Bluetooth e o transporte Wi-Fi agora compartilham a mesma interface de estado, posição e convite.
+
+### Verificações realizadas
+
+- `assembleDebug` concluído com sucesso.
+- `testDebugUnitTest` concluído com sucesso.
+- Manifesto, permissões, build config e recursos do launcher verificados.
+- Fluxos de host, jogador, convite, GPS, safe zone, captura e debug revisados em código.
+
+### Limitações conhecidas
+
+- O mapa ainda é um radar local normalizado; tiles de ruas exigem uma integração de mapa e uma chave/configuração própria.
+- A comunicação Bluetooth foi validada por compilação e protocolo; o teste completo de campo requer dois celulares Android compatíveis.
+- O modo Wi-Fi exige que os aparelhos estejam na mesma rede local e com isolamento de clientes desativado no roteador.
+- O armazenamento atual usa `SharedPreferences`; uma evolução futura pode migrar para uma camada estruturada.
 
 ## Instalação via ADB
 

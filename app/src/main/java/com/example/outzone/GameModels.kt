@@ -26,12 +26,7 @@ data class MockPlayer(
 )
 
 data class GameState(
-    val players: List<MockPlayer> = listOf(
-        MockPlayer(1, "Você", .50f, .53f, isHost = true),
-        MockPlayer(2, "Jogador 02", .68f, .34f),
-        MockPlayer(3, "Jogador 03", .28f, .62f),
-        MockPlayer(4, "Jogador 04", .55f, .76f, isSeeker = true)
-    ),
+    val players: List<MockPlayer> = listOf(MockPlayer(1, "Você", .50f, .53f, isHost = true)),
     val phase: GamePhase = GamePhase.HIDING,
     val secondsLeft: Int = 60,
     val safeRadius: Float = .38f,
@@ -42,6 +37,7 @@ data class GameState(
     val maxPlayers: Int = 6,
     val hideSeconds: Int = 60,
     val zoneMeters: Int = 250,
+    val seekerName: String = "",
     val outcome: GameOutcome = GameOutcome.RUNNING,
     val winnerMessage: String = "",
     val eventLog: List<String> = listOf("Partida criada pelo host")

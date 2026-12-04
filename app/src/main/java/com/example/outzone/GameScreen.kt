@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -59,7 +61,7 @@ import kotlin.math.roundToInt
 private val MapDark = Color(0xFF10151B)
 
 @Composable
-fun GameScreen(session: GameSession, transport: BluetoothTransport, isHost: Boolean, localPlayerName: String = if (isHost) "Você" else "Jogador", onBack: () -> Unit) {
+fun GameScreen(session: GameSession, transport: GameTransport, isHost: Boolean, localPlayerName: String = if (isHost) "Você" else "Jogador", onBack: () -> Unit) {
     val state by session.state
     var radarAngle by remember { mutableStateOf(0f) }
     val context = LocalContext.current
@@ -103,6 +105,7 @@ fun GameScreen(session: GameSession, transport: BluetoothTransport, isHost: Bool
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
                 GameMap(state, session, radarAngle, animatedSafeRadius, localPlayerName)
             }
+            if (state.outcome != GameOutcome.RUNNING) OutcomeBanner(state.outcome, state.winnerMessage)
             GameBottomBar(state, session)
         }
     }
@@ -110,13 +113,18 @@ fun GameScreen(session: GameSession, transport: BluetoothTransport, isHost: Bool
 
 @Composable
 private fun GameHeader(state: GameState, onBack: () -> Unit, onDebug: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(SurfaceDark).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("‹", color = Orange, fontSize = 30.sp, modifier = Modifier.clickable(onClick = onBack))
         Spacer(Modifier.size(12.dp))
         Column(Modifier.weight(1f)) {
             Text("JAMMER DE GPS", color = Snow, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
             Text(if (state.outcome == GameOutcome.RUNNING) state.phase.label else state.winnerMessage, color = if (state.outcome == GameOutcome.RUNNING) Orange else Red, fontSize = 10.sp, letterSpacing = .4.sp)
         }
+        Column(horizontalAlignment = Alignment.End) {
+            Text("SYNC", color = Orange, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+            Text("LIVE", color = Steel, fontSize = 8.sp, letterSpacing = 1.sp)
+        }
+        Spacer(Modifier.size(10.dp))
         Column(horizontalAlignment = Alignment.End) {
             Text(if (state.outcome == GameOutcome.RUNNING) formatTime(state.secondsLeft) else "FIM", color = Snow, fontSize = 21.sp, fontWeight = FontWeight.Bold)
             Text("ETAPA ${state.zoneStep}/3", color = Steel, fontSize = 9.sp)
@@ -142,7 +150,8 @@ private fun GameMap(state: GameState, session: GameSession, radarAngle: Float, a
                 val y = size.height * i / 9f
                 drawLine(Slate.copy(alpha = .18f), Offset(0f, y), Offset(size.width, y), 1f)
             }
-            drawCircle(Color(0xFF26313A), radius, center)
+            drawRect(brush = Brush.radialGradient(listOf(Color(0xFF1E2A2D), MapDark), center, radarRadius * 1.35f))
+            drawCircle(Color(0xFF26313A).copy(alpha = .72f), radius, center)
             drawCircle(Orange.copy(alpha = .12f), radius, center)
             drawCircle(Orange, radius, center, style = Stroke(width = 4f))
             for (ring in 1..4) drawCircle(Orange.copy(alpha = .10f), radarRadius * ring / 4f, center, style = Stroke(width = 1f))
@@ -177,13 +186,14 @@ private fun GameMap(state: GameState, session: GameSession, radarAngle: Float, a
         state.players.filter { it.isMarked }.forEach { player ->
             Text("! ${player.name}", color = Red, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = (24 + state.players.indexOf(player) * 22).dp))
         }
-        PlayerList(state, session, Modifier.align(Alignment.TopEnd).padding(top = 108.dp, end = 12.dp))
+        PlayerList(state, session, localPlayerName, Modifier.align(Alignment.TopEnd).padding(top = 108.dp, end = 12.dp))
     }
 }
 
 @Composable
-private fun PlayerList(state: GameState, session: GameSession, modifier: Modifier) {
-    Column(modifier.width(154.dp).background(Ink.copy(alpha = .90f), RoundedCornerShape(10.dp)).padding(9.dp)) {
+private fun PlayerList(state: GameState, session: GameSession, localPlayerName: String, modifier: Modifier) {
+    val localPlayer = state.players.firstOrNull { it.name == localPlayerName }
+    Column(modifier.width(174.dp).heightIn(max = 250.dp).background(Ink.copy(alpha = .92f), RoundedCornerShape(12.dp)).border(1.dp, Slate, RoundedCornerShape(12.dp)).padding(10.dp)) {
         Text("PLAYERS  ${state.players.size}/${state.maxPlayers}", color = Snow, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
         Spacer(Modifier.height(5.dp))
         state.players.forEach { player ->
@@ -194,8 +204,8 @@ private fun PlayerList(state: GameState, session: GameSession, modifier: Modifie
                     Text(player.name, color = if (player.isCaught) Steel else Snow, fontSize = 10.sp, maxLines = 1)
                     Text(when { player.isCaught -> "PEGOU"; player.isMarked -> "FORA DA ZONA"; player.isHost -> "HOST"; player.isSeeker -> "PEGADOR"; else -> "ATIVO" }, color = if (player.isCaught || player.isMarked) Red else Steel, fontSize = 8.sp)
                 }
-                if (!player.isSeeker && !player.isCaught) {
-                    Text("TAG", color = Orange, fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { session.tagPlayer(player.id) }.padding(3.dp))
+                if (localPlayer?.isSeeker == true && !player.isSeeker && !player.isCaught) {
+                    Text("TAG", color = Orange, fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { session.tagPlayer(localPlayer.id, player.id) }.padding(3.dp))
                 }
             }
         }
@@ -210,8 +220,21 @@ private fun GameBottomBar(state: GameState, session: GameSession) {
                 Text("${state.players.size}/${state.maxPlayers} JOGADORES", color = Snow, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Text(if (state.players.any { it.isMarked }) "ALGUÉM ESTÁ FORA DA ZONA" else "Todos dentro da área segura", color = if (state.players.any { it.isMarked }) Red else Steel, fontSize = 11.sp)
             }
-            if (BuildConfig.DEBUG) Text("CHACOALHE PARA DEBUG", color = Steel, fontSize = 9.sp, textAlign = TextAlign.End)
+            Column(horizontalAlignment = Alignment.End) {
+                Text(if (state.players.any { it.isMarked }) "ALERTA" else "RADAR OK", color = if (state.players.any { it.isMarked }) Red else Orange, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                if (BuildConfig.DEBUG) Text("DEBUG ATIVO", color = Steel, fontSize = 8.sp)
+            }
         }
+    }
+}
+
+@Composable
+private fun OutcomeBanner(outcome: GameOutcome, message: String) {
+    val accent = if (outcome == GameOutcome.SEEKER_WON) Red else Orange
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).background(accent.copy(alpha = .16f), RoundedCornerShape(10.dp)).border(1.dp, accent, RoundedCornerShape(10.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (outcome == GameOutcome.SEEKER_WON) "CAPTURA TOTAL" else "SOBREVIVENTES", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+        Spacer(Modifier.width(10.dp))
+        Text(message, color = Snow, fontSize = 11.sp, modifier = Modifier.weight(1f))
     }
 }
 

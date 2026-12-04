@@ -13,15 +13,15 @@ class GameSession(context: Context? = null) {
     private var originLatitude: Double? = null
     private var originLongitude: Double? = null
 
-    private fun update(next: GameState) {
+    private fun update(next: GameState, persist: Boolean = true) {
         state.value = next
-        store?.save(next)
+        if (persist) store?.save(next.copy(debugOpen = false))
     }
 
-    fun configure(maxPlayers: Int, hideSeconds: Int, zoneMeters: Int) {
+    fun configure(maxPlayers: Int, hideSeconds: Int, zoneMeters: Int, seekerName: String = "") {
         originLatitude = null
         originLongitude = null
-        update(state.value.copy(maxPlayers = maxPlayers, hideSeconds = hideSeconds, zoneMeters = zoneMeters, secondsLeft = hideSeconds, outcome = GameOutcome.RUNNING, winnerMessage = "", phase = GamePhase.HIDING, zoneStep = 0, safeRadius = .38f, nextRadius = .27f))
+        update(state.value.copy(maxPlayers = maxPlayers, hideSeconds = hideSeconds, zoneMeters = zoneMeters, seekerName = seekerName, secondsLeft = hideSeconds, outcome = GameOutcome.RUNNING, winnerMessage = "", phase = GamePhase.HIDING, zoneStep = 0, safeRadius = .38f, nextRadius = .27f))
     }
 
     fun tick() {
@@ -51,7 +51,7 @@ class GameSession(context: Context? = null) {
         if (current.players.size >= current.maxPlayers) return
         val nextId = (current.players.maxOfOrNull { it.id } ?: 0) + 1
         val newPlayer = MockPlayer(nextId, "Mock ${nextId.toString().padStart(2, '0')}", .18f + (nextId % 5) * .15f, .22f + (nextId % 4) * .16f)
-        update(current.copy(players = current.players + newPlayer, eventLog = (listOf("${newPlayer.name} entrou na partida") + current.eventLog).take(8)))
+        update(current.copy(players = current.players + newPlayer.copy(isSeeker = newPlayer.name == current.seekerName), eventLog = (listOf("${newPlayer.name} entrou na partida") + current.eventLog).take(8)))
     }
 
     fun removeLastMock() {
@@ -60,8 +60,8 @@ class GameSession(context: Context? = null) {
         if (removable != null) update(current.copy(players = current.players.filterNot { it.id == removable.id }, eventLog = (listOf("${removable.name} saiu da partida") + current.eventLog).take(8)))
     }
 
-    fun movePlayer(id: Int, x: Float, y: Float) {
-        update(state.value.copy(players = state.value.players.map { if (it.id == id) it.copy(x = x.coerceIn(.05f, .95f), y = y.coerceIn(.05f, .95f)) else it }).refreshMarks())
+    fun movePlayer(id: Int, x: Float, y: Float, persist: Boolean = true) {
+        update(state.value.copy(players = state.value.players.map { if (it.id == id) it.copy(x = x.coerceIn(.05f, .95f), y = y.coerceIn(.05f, .95f)) else it }).refreshMarks(), persist)
     }
 
     fun updateLocalLocation(location: Location, localPlayerName: String = "Você") {
@@ -74,17 +74,17 @@ class GameSession(context: Context? = null) {
         val halfMap = state.value.zoneMeters.toDouble().coerceAtLeast(50.0)
         val x = .5 + ((location.longitude - originLongitude!!) * longitudeScale) / (halfMap * 2.0)
         val y = .5 - ((location.latitude - originLatitude!!) * latitudeScale) / (halfMap * 2.0)
-        state.value.players.firstOrNull { it.name == localPlayerName }?.let { movePlayer(it.id, x.toFloat(), y.toFloat()) }
+        state.value.players.firstOrNull { it.name == localPlayerName }?.let { movePlayer(it.id, x.toFloat(), y.toFloat(), persist = false) }
     }
 
     fun addRemotePlayer(name: String) {
         if (state.value.players.any { it.name == name } || state.value.players.size >= state.value.maxPlayers) return
         val id = (state.value.players.maxOfOrNull { it.id } ?: 0) + 1
-        update(state.value.copy(players = state.value.players + MockPlayer(id, name, .5f, .5f)))
+        update(state.value.copy(players = state.value.players + MockPlayer(id, name, .5f, .5f, isSeeker = name == state.value.seekerName)))
     }
 
     fun updatePlayerByName(name: String, x: Float, y: Float) {
-        state.value.players.firstOrNull { it.name == name }?.let { movePlayer(it.id, x, y) }
+        state.value.players.firstOrNull { it.name == name }?.let { movePlayer(it.id, x, y, persist = false) }
     }
 
     fun applyRemoteState(remote: GameState) { update(remote.copy(debugOpen = state.value.debugOpen)) }
@@ -93,7 +93,8 @@ class GameSession(context: Context? = null) {
 
     fun setSeeker(id: Int) {
         val players = state.value.players.map { it.copy(isSeeker = it.id == id, isCaught = if (it.id == id) false else it.isCaught) }
-        update(state.value.copy(players = players, eventLog = listOf("Pegador definido: ${players.firstOrNull { it.id == id }?.name}") + state.value.eventLog))
+        val selectedName = players.firstOrNull { it.id == id }?.name.orEmpty()
+        update(state.value.copy(players = players, seekerName = selectedName, eventLog = listOf("Pegador definido: $selectedName") + state.value.eventLog))
     }
 
     fun toggleDebug() { update(state.value.copy(debugOpen = !state.value.debugOpen)) }
@@ -102,13 +103,19 @@ class GameSession(context: Context? = null) {
     fun forcePhase(phase: GamePhase) { update(state.value.copy(phase = phase, secondsLeft = 30, outcome = GameOutcome.RUNNING).refreshMarks()) }
     fun forceMark(id: Int) { update(state.value.copy(players = state.value.players.map { if (it.id == id) it.copy(isMarked = !it.isMarked) else it })) }
 
-    fun tagPlayer(id: Int) {
+    fun tagPlayer(actorId: Int, targetId: Int) {
         val current = state.value
-        val player = current.players.firstOrNull { it.id == id } ?: return
-        if (player.isSeeker || player.isCaught || current.outcome != GameOutcome.RUNNING) return
-        val players = current.players.map { if (it.id == id) it.copy(isCaught = true, isMarked = false) else it }
+        val actor = current.players.firstOrNull { it.id == actorId } ?: return
+        val player = current.players.firstOrNull { it.id == targetId } ?: return
+        if (!actor.isSeeker || player.isSeeker || player.isCaught || current.outcome != GameOutcome.RUNNING) return
+        val players = current.players.map { if (it.id == targetId) it.copy(isCaught = true, isMarked = false) else it }
         val next = current.copy(players = players, eventLog = (listOf("${player.name} foi capturado") + current.eventLog).take(8))
         update(if (players.none { !it.isSeeker && !it.isCaught }) finishSeeker(next) else next)
+    }
+
+    fun forceCapture(targetId: Int) {
+        val actor = state.value.players.firstOrNull { it.isSeeker } ?: return
+        tagPlayer(actor.id, targetId)
     }
 
     private fun finishSeeker(current: GameState): GameState = current.copy(phase = GamePhase.FINISHED, secondsLeft = 0, outcome = GameOutcome.SEEKER_WON, winnerMessage = "O pegador capturou todos os jogadores.")

@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 
 data class PendingInvitation(val roomId: String, val maxPlayers: Int, val zoneMeters: Int)
 
-class BluetoothTransport {
+class BluetoothTransport : GameTransport {
     companion object { val SERVICE_UUID: UUID = UUID.fromString("7e1b0f68-4cc2-4d7c-9a77-6a28b8a4d901") }
 
     var onInvite: ((PendingInvitation) -> Unit)? = null
@@ -59,19 +59,19 @@ class BluetoothTransport {
         }
     }
 
-    fun acceptInvite(playerName: String) {
+    override fun acceptInvite(playerName: String) {
         currentJoinConnection?.write("ACCEPT|${GameProtocol.encodeName(playerName)}")
     }
 
-    fun broadcast(message: String) {
+    override fun broadcast(message: String) {
         connections.forEach { it.write(message) }
     }
 
-    fun sendPosition(name: String, x: Float, y: Float) {
+    override fun sendPosition(name: String, x: Float, y: Float) {
         connections.firstOrNull()?.write("POS|${GameProtocol.encodeName(name)}|$x|$y")
     }
 
-    fun stop() {
+    override fun stop() {
         try { serverSocket?.close() } catch (_: Exception) { }
         serverSocket = null
         connections.forEach { it.close() }
